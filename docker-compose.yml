@@ -1,0 +1,12 @@
+services:
+  logscraper:
+    build: .
+    container_name: logscraper
+    environment:
+      PGHOST: "10.77.123.43"
+      PGPORT: "5432"
+      PGUSER: "ologuser"
+      PGPASSWORD: "M3v!q9Rk#1Ps"
+      PGDATABASE: "ologs"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
