@@ -9,6 +9,15 @@ jobs:
     runs-on: docker-runner-43
 
     steps:
+      - name: Prepare tools (node, git, docker)
+        run: |
+          apk update
+          apk add --no-cache \
+            git \
+            nodejs \
+            npm \
+            docker-cli
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -17,9 +26,6 @@ jobs:
           REGISTRY_URL: ${{ secrets.REGISTRY_URL }}
           IMAGE_NAME: ${{ secrets.IMAGE_NAME }}
         run: |
-          # REGISTRY_URL = 10.77.123.40:5000
-          # IMAGE_NAME   = log-scraper
-
           DATE_TAG=$(date +%Y%m%d-%H%M)
           IMAGE_BASE="${REGISTRY_URL}/${IMAGE_NAME}"
           IMAGE_LATEST="${IMAGE_BASE}:latest"
