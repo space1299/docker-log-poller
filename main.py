@@ -2,13 +2,59 @@ from datetime import datetime, timezone
 from typing import Optional
 import time
 import re
+import logging
+import os
 
 import psycopg2
 import docker
 
-from config import PG_DSN, POLL_INTERVAL_SEC, TARGET_NAMES
+from config import PG_DSN, POLL_INTERVAL_SEC, TARGET_NAMES, SERVER_ID
 
-_LEVEL_PREFIX = re.compile(r"^\s*\[?(INFO|WARN|WARNING|ERROR|ERR|DEBUG)\]?", re.I)
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+
+logging.basicConfig(
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
+    format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
+)
+logger = logging.getLogger("logscraper")
+
+
+_LEVEL_PREFIX = re.compile(
+    r"^\s*\[?(INFO|WARN|WARNING|ERROR|ERR|DEBUG)\]?\s*[:\-]?\s*",
+    re.I,
+)
+
+
+def detect_level(msg: str) -> str:
+    if not msg:
+        return "INFO"
+
+    m = _LEVEL_PREFIX.match(msg)
+    if not m:
+        return "INFO"
+
+    t = m.group(1).upper()
+    if t in ("WARN", "WARNING"):
+        return "WARN"
+    if t in ("ERR", "ERROR"):
+        return "ERROR"
+    if t == "DEBUG":
+        return "DEBUG"
+    return "INFO"
+
+
+def get_pg_conn():
+    logger.info("connecting to Postgres")
+    conn = psycopg2.connect(PG_DSN)
+    logger.info("Postgres connected")
+    return conn
+
+
+def get_docker_client():
+    logger.info("creating Docker client from environment")
+    dcli = docker.from_env()
+    logger.info("Docker client ready")
+    return dcli
 
 
 def load_last_ts(pg_conn) -> Optional[datetime]:
@@ -18,37 +64,6 @@ def load_last_ts(pg_conn) -> Optional[datetime]:
         if row and row[0] is not None:
             return row[0]
     return None
-
-def detect_level(msg: str) -> str:
-
-    if not msg:
-        return "INFO"
-
-    m = _LEVEL_PREFIX.match(msg)
-    if m:
-        t = m.group(1).upper()
-        if t in ("WARN", "WARNING"):
-            return "WARN"
-        if t in ("ERR", "ERROR"):
-            return "ERROR"
-        if t == "DEBUG":
-            return "DEBUG"
-        return "INFO"
-
-    low = msg.lower()
-    if "error" in low:
-        return "ERROR"
-    if "warning" in low or "warn" in low:
-        return "WARN"
-    return "INFO"
-
-
-def get_docker_client():
-    return docker.from_env()
-
-
-def get_pg_conn():
-    return psycopg2.connect(PG_DSN)
 
 
 def list_target_containers(dcli):
@@ -63,6 +78,7 @@ def list_target_containers(dcli):
 
 def collect_logs_once(dcli, pg_conn, last_ts: Optional[datetime]) -> datetime:
     containers = list_target_containers(dcli)
+    logger.debug("target containers: %s", [c.name for c in containers])
 
     if last_ts is None:
         base_since = datetime.now(timezone.utc)
@@ -73,13 +89,18 @@ def collect_logs_once(dcli, pg_conn, last_ts: Optional[datetime]) -> datetime:
 
     for c in containers:
         cname = c.name
+        logger.debug("collecting logs from container=%s id=%s", cname, c.id[:12])
 
-        raw = c.logs(
-            since=base_since,
-            stdout=True,
-            stderr=True,
-            timestamps=True,
-        )
+        try:
+            raw = c.logs(
+                since=base_since,
+                stdout=True,
+                stderr=True,
+                timestamps=True,
+            )
+        except Exception:
+            logger.exception("failed to fetch logs from container=%s", cname)
+            continue
 
         lines = raw.decode("utf-8", errors="replace").splitlines()
         if not lines:
@@ -97,17 +118,20 @@ def collect_logs_once(dcli, pg_conn, last_ts: Optional[datetime]) -> datetime:
 
                 level = detect_level(msg)
 
+                image_tag = c.image.tags[0] if c.image.tags else None
+
                 cur.execute(
                     """
                     INSERT INTO container_logs
-                        (ts, container_id, container_name, image, level, stream, message)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        (ts, server_id, container_id, container_name, image, level, stream, message)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         ts,
+                        SERVER_ID,
                         c.id,
                         cname,
-                        c.image.tags[0] if c.image.tags else None,
+                        image_tag,
                         level,
                         "stdout",
                         msg,
@@ -118,31 +142,32 @@ def collect_logs_once(dcli, pg_conn, last_ts: Optional[datetime]) -> datetime:
                     max_ts = ts
 
         pg_conn.commit()
+        logger.debug("committed logs for container=%s up to ts=%s", cname, max_ts)
 
     return max_ts
 
 
 def main():
-    print("[worker] starting...", flush=True)
+    logger.info("logscraper starting... (SERVER_ID=%s)", SERVER_ID)
+
     dcli = get_docker_client()
-    print("[worker] docker client ready", flush=True)
     pg_conn = get_pg_conn()
-    print("[worker] postgres connected", flush=True)
 
     last_ts = load_last_ts(pg_conn)
-    print(f"[worker] initial last_ts from DB: {last_ts}", flush=True)
+    logger.info("initial last_ts from DB: %s", last_ts)
 
     try:
         while True:
             try:
                 last_ts = collect_logs_once(dcli, pg_conn, last_ts)
-                print(f"[worker]collect_logs_once")
-            except Exception as e:
-                print(f"[worker] error in collect_logs_once: {e}", flush=True)
+                logger.debug("collect_logs_once done, last_ts=%s", last_ts)
+            except Exception:
+                logger.exception("error in collect_logs_once")
+
             time.sleep(POLL_INTERVAL_SEC)
     finally:
         pg_conn.close()
-        print("[worker] postgres connection closed", flush=True)
+        logger.info("Postgres connection closed")
 
 
 if __name__ == "__main__":

@@ -15,3 +15,5 @@ TARGET_NAMES = [
     for x in os.getenv("TARGET_NAMES", "").split(",")
     if x.strip()
 ]
+
+SERVER_ID = os.getenv("SERVER_ID", "unknown")
