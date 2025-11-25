@@ -136,6 +136,7 @@ def main():
         while True:
             try:
                 last_ts = collect_logs_once(dcli, pg_conn, last_ts)
+                print(f"[worker]collect_logs_once")
             except Exception as e:
                 print(f"[worker] error in collect_logs_once: {e}", flush=True)
             time.sleep(POLL_INTERVAL_SEC)
