@@ -16,7 +16,7 @@ jobs:
       # 원격 서버 정보
       SSH_USER: testuser              # 원격 서버 계정명
       SSH_HOST: 10.77.123.43           # 원격 서버 IP 또는 호스트명
-      REMOTE_APP_DIR: /home/deploy/LogScraper  # 원격에 배포할 경로
+      REMOTE_APP_DIR: /home/testuser/LogScraper  # 원격에 배포할 경로
 
     steps:
       - name: Prepare tools (git, docker, ssh)
