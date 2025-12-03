@@ -9,5 +9,6 @@ services:
       PGPASSWORD: "M3v!q9Rk#1Ps"
       PGDATABASE: "ologs"
       SERVER_ID: "gj-test01"
+      POLL_INTERVAL_SEC: "30"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

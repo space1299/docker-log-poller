@@ -1,6 +1,6 @@
 import os
 
-POLL_INTERVAL_SEC = int(os.getenv("POLL_INTERVAL_SEC", "10"))
+POLL_INTERVAL_SEC = int(os.getenv("POLL_INTERVAL_SEC", "30"))
 
 PG_DSN = (
     f"host={os.getenv('PGHOST')} "
