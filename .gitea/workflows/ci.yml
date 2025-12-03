@@ -14,8 +14,8 @@ jobs:
       SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_KEY_43 }}
 
       # 원격 서버 정보
-      SSH_USER: testuser              # 원격 서버 계정명
-      SSH_HOST: 10.77.123.43           # 원격 서버 IP 또는 호스트명
+      SSH_USER: testuser                      # 원격 서버 계정명
+      SSH_HOST: 10.77.123.43                 # 원격 서버 IP 또는 호스트명
       REMOTE_APP_DIR: /home/testuser/LogScraper  # 원격에 배포할 경로
 
     steps:
@@ -55,7 +55,7 @@ jobs:
 
           printf "Host *\n  StrictHostKeyChecking no\n" > ~/.ssh/config
 
-      - name: Deploy to remote host with docker compose
+      - name: Deploy to remote host (run deploy.sh)
         run: |
           echo "Create remote app dir if not exists..."
           ssh "${SSH_USER}@${SSH_HOST}" "mkdir -p '${REMOTE_APP_DIR}'"
@@ -63,13 +63,9 @@ jobs:
           echo "Copy docker-compose.yml and deploy.sh..."
           scp docker-compose.yml deploy.sh "${SSH_USER}@${SSH_HOST}:${REMOTE_APP_DIR}/"
 
-          echo "Run docker compose on remote..."
+          echo "Run deploy.sh on remote..."
           ssh "${SSH_USER}@${SSH_HOST}" "
             cd '${REMOTE_APP_DIR}' && \
-            docker compose down || true
-          "
-
-          ssh "${SSH_USER}@${SSH_HOST}" "
-            cd '${REMOTE_APP_DIR}' && \
-            docker compose up -d --build
+            chmod +x deploy.sh && \
+            ./deploy.sh
           "
