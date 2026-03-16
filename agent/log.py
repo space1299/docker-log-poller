@@ -35,17 +35,24 @@ def detect_level(msg: str) -> str:
     return "INFO"
 
 
-def _load_last_ts(conn) -> Optional[datetime]:
+def _load_last_ts_map(conn) -> Dict[str, datetime]:
     with conn.cursor() as cur:
-        cur.execute("SELECT MAX(ts) FROM container_logs")
-        row = cur.fetchone()
-        if row and row[0] is not None:
-            return row[0]
-    return None
+        cur.execute(
+            """
+            SELECT container_id, MAX(ts)
+            FROM container_logs
+            GROUP BY container_id
+            """
+        )
+        return {
+            container_id: last_ts
+            for container_id, last_ts in cur.fetchall()
+            if container_id and last_ts is not None
+        }
 
 
 def _list_target_containers(dcli: DockerClient, settings: Settings):
-    containers = dcli.containers.list()
+    containers = dcli.containers.list(all=True)
 
     if not settings.target_names:
         return containers
@@ -60,13 +67,11 @@ def run_log_job(dcli: DockerClient, settings: Settings) -> Dict[str, int]:
     fetch_failures = 0
 
     with get_conn(settings) as conn:
-        last_ts = _load_last_ts(conn)
-        logger.debug("last_ts from DB: %s", last_ts)
-
-        if last_ts is None:
-            base_since = datetime.now(timezone.utc)
-        else:
-            base_since = last_ts
+        last_ts_by_container = _load_last_ts_map(conn)
+        logger.debug(
+            "loaded checkpoints for %s containers",
+            len(last_ts_by_container),
+        )
 
         containers = _list_target_containers(dcli, settings)
         logger.debug("target containers: %s", [c.name for c in containers])
@@ -74,6 +79,10 @@ def run_log_job(dcli: DockerClient, settings: Settings) -> Dict[str, int]:
         with conn.cursor() as cur:
             for c in containers:
                 cname = c.name
+                base_since = last_ts_by_container.get(c.id)
+                if base_since is None:
+                    base_since = datetime.now(timezone.utc)
+
                 logger.debug("collecting logs from container=%s id=%s", cname, c.id[:12])
 
                 try:
