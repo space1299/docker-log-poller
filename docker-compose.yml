@@ -1,14 +1,8 @@
 services:
   logscraper:
-    image: 10.77.123.40:5000/logscraper:latest
+    image: logscraper:latest
     container_name: logscraper
-    environment:
-      PGHOST: "10.77.123.43"
-      PGPORT: "5432"
-      PGUSER: "ologuser"
-      PGPASSWORD: "M3v!q9Rk#1Ps"
-      PGDATABASE: "ologs"
-      SERVER_ID: "gj-test01"
-      POLL_INTERVAL_SEC: "30"
+    env_file:
+      - .env
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

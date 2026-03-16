@@ -1,0 +1,10 @@
+services:
+  logscraper:
+    build:
+      context: .
+    image: logscraper:latest
+    container_name: logscraper
+    env_file:
+      - .env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
