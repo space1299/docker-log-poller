@@ -3,6 +3,7 @@ import os
 import time
 
 import docker
+from docker.errors import DockerException
 
 from config import ConfigError, load_settings
 from agent.log import run_log_job
@@ -13,6 +14,14 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
 )
 logger = logging.getLogger("agent")
+
+
+def _create_docker_client():
+    logger.info("creating Docker client from environment")
+    dcli = docker.from_env()
+    dcli.ping()
+    logger.info("Docker client ready")
+    return dcli
 
 
 def main():
@@ -28,9 +37,7 @@ def main():
 
     logger.info("agent starting... (SERVER_ID=%s)", settings.server_id)
     logger.info("configuration loaded successfully")
-    logger.info("creating Docker client from environment")
-    dcli = docker.from_env()
-    logger.info("Docker client ready")
+    dcli = None
 
     while True:
         cycle_started_at = time.monotonic()
@@ -47,14 +54,31 @@ def main():
             "stats_failures": 0,
         }
 
+        if dcli is None:
+            try:
+                dcli = _create_docker_client()
+            except DockerException as exc:
+                cycle_errors += 1
+                logger.warning("Docker client is unavailable: %s", exc)
+
         try:
-            log_metrics = run_log_job(dcli, settings)
+            if dcli is not None:
+                log_metrics = run_log_job(dcli, settings)
+        except DockerException as exc:
+            cycle_errors += 1
+            dcli = None
+            logger.warning("Docker became unavailable during log collection: %s", exc)
         except Exception:
             cycle_errors += 1
             logger.exception("error in run_log_job")
 
         try:
-            status_metrics = run_status_job(dcli, settings, settings.server_id)
+            if dcli is not None:
+                status_metrics = run_status_job(dcli, settings, settings.server_id)
+        except DockerException as exc:
+            cycle_errors += 1
+            dcli = None
+            logger.warning("Docker became unavailable during status collection: %s", exc)
         except Exception:
             cycle_errors += 1
             logger.exception("error in run_status_job")
