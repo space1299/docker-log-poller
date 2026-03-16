@@ -5,8 +5,8 @@ import re
 
 from docker.client import DockerClient
 
+from config import Settings
 from util.db import get_conn
-from config import TARGET_NAMES, SERVER_ID
 
 logger = logging.getLogger("agent.log")
 
@@ -44,20 +44,20 @@ def _load_last_ts(conn) -> Optional[datetime]:
     return None
 
 
-def _list_target_containers(dcli: DockerClient):
+def _list_target_containers(dcli: DockerClient, settings: Settings):
     containers = dcli.containers.list()
 
-    if not TARGET_NAMES:
+    if not settings.target_names:
         return containers
 
-    filtered = [c for c in containers if c.name in TARGET_NAMES]
+    filtered = [c for c in containers if c.name in settings.target_names]
     return filtered
 
 
-def run_log_job(dcli: DockerClient) -> None:
+def run_log_job(dcli: DockerClient, settings: Settings) -> None:
     logger.debug("log job started")
 
-    with get_conn() as conn:
+    with get_conn(settings) as conn:
         last_ts = _load_last_ts(conn)
         logger.debug("last_ts from DB: %s", last_ts)
 
@@ -66,7 +66,7 @@ def run_log_job(dcli: DockerClient) -> None:
         else:
             base_since = last_ts
 
-        containers = _list_target_containers(dcli)
+        containers = _list_target_containers(dcli, settings)
         logger.debug("target containers: %s", [c.name for c in containers])
 
         with conn.cursor() as cur:
@@ -110,7 +110,7 @@ def run_log_job(dcli: DockerClient) -> None:
                         """,
                         (
                             ts,
-                            SERVER_ID,
+                            settings.server_id,
                             c.id,
                             cname,
                             image_tag,

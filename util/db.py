@@ -3,14 +3,14 @@ from typing import Iterable, Mapping, Any
 import psycopg2
 import psycopg2.extras
 
-from config import PG_DSN
+from config import Settings
 
 
-def get_conn():
-    return psycopg2.connect(PG_DSN)
+def get_conn(settings: Settings):
+    return psycopg2.connect(settings.pg_dsn)
 
 
-def insert_container_status(rows: Iterable[Mapping[str, Any]]) -> None:
+def insert_container_status(settings: Settings, rows: Iterable[Mapping[str, Any]]) -> None:
     rows = list(rows)
     if not rows:
         return
@@ -47,6 +47,6 @@ def insert_container_status(rows: Iterable[Mapping[str, Any]]) -> None:
         %(net_tx_bytes)s
     )
     """
-    with get_conn() as conn, conn.cursor() as cur:
+    with get_conn(settings) as conn, conn.cursor() as cur:
         psycopg2.extras.execute_batch(cur, sql, rows, page_size=100)
         conn.commit()

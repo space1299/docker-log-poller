@@ -3,14 +3,18 @@ import datetime as dt
 
 from docker.client import DockerClient
 
+from config import Settings
 from util.db import insert_container_status
-from config import TARGET_NAMES
 
 
-def _collect_status(dcli: DockerClient, server_id: str) -> List[Dict[str, Any]]:
+def _collect_status(
+    dcli: DockerClient,
+    settings: Settings,
+    server_id: str,
+) -> List[Dict[str, Any]]:
     now = dt.datetime.now(dt.timezone.utc)
 
-    containers = _list_target_containers(dcli)
+    containers = _list_target_containers(dcli, settings)
 
     rows: List[Dict[str, Any]] = []
     for c in containers:
@@ -52,18 +56,18 @@ def _collect_status(dcli: DockerClient, server_id: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def _list_target_containers(dcli: DockerClient):
+def _list_target_containers(dcli: DockerClient, settings: Settings):
     containers = dcli.containers.list(all=True)
 
-    if not TARGET_NAMES:
+    if not settings.target_names:
         return containers
 
-    return [c for c in containers if c.name in TARGET_NAMES]
+    return [c for c in containers if c.name in settings.target_names]
 
 
-def run_status_job(dcli: DockerClient, server_id: str) -> None:
-    rows = _collect_status(dcli, server_id)
-    insert_container_status(rows)
+def run_status_job(dcli: DockerClient, settings: Settings, server_id: str) -> None:
+    rows = _collect_status(dcli, settings, server_id)
+    insert_container_status(settings, rows)
 
 
 def _parse_docker_time(s: Optional[str]) -> Optional[dt.datetime]:
