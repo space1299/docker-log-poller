@@ -1,12 +1,12 @@
 from datetime import datetime, timezone
-from typing import Optional, Dict
+from typing import Dict
 import logging
 import re
 
 from docker.client import DockerClient
 
 from config import Settings
-from util.db import get_conn
+from util.db import get_conn, insert_container_logs
 
 logger = logging.getLogger("agent.log")
 
@@ -63,8 +63,9 @@ def _list_target_containers(dcli: DockerClient, settings: Settings):
 
 def run_log_job(dcli: DockerClient, settings: Settings) -> Dict[str, int]:
     logger.debug("log job started")
-    rows_inserted = 0
+    log_rows = []
     fetch_failures = 0
+    parse_failures = 0
 
     with get_conn(settings) as conn:
         last_ts_by_container = _load_last_ts_map(conn)
@@ -76,68 +77,69 @@ def run_log_job(dcli: DockerClient, settings: Settings) -> Dict[str, int]:
         containers = _list_target_containers(dcli, settings)
         logger.debug("target containers: %s", [c.name for c in containers])
 
-        with conn.cursor() as cur:
-            for c in containers:
-                cname = c.name
-                base_since = last_ts_by_container.get(c.id)
-                if base_since is None:
-                    base_since = datetime.now(timezone.utc)
+        for c in containers:
+            cname = c.name
+            base_since = last_ts_by_container.get(c.id)
+            if base_since is None:
+                base_since = datetime.now(timezone.utc)
 
-                logger.debug("collecting logs from container=%s id=%s", cname, c.id[:12])
+            logger.debug("collecting logs from container=%s id=%s", cname, c.id[:12])
 
+            try:
+                raw = c.logs(
+                    since=base_since,
+                    stdout=True,
+                    stderr=True,
+                    timestamps=True,
+                )
+            except Exception:
+                logger.exception("failed to fetch logs from container=%s", cname)
+                fetch_failures += 1
+                continue
+
+            lines = raw.decode("utf-8", errors="replace").splitlines()
+            if not lines:
+                continue
+
+            image_tag = c.image.tags[0] if c.image.tags else None
+
+            for line in lines:
                 try:
-                    raw = c.logs(
-                        since=base_since,
-                        stdout=True,
-                        stderr=True,
-                        timestamps=True,
-                    )
-                except Exception:
-                    logger.exception("failed to fetch logs from container=%s", cname)
-                    fetch_failures += 1
-                    continue
-
-                lines = raw.decode("utf-8", errors="replace").splitlines()
-                if not lines:
-                    continue
-
-                image_tag = c.image.tags[0] if c.image.tags else None
-
-                for line in lines:
+                    ts_str, msg = line.split(" ", 1)
+                except ValueError:
+                    ts = datetime.now(timezone.utc)
+                    msg = line
+                else:
                     try:
-                        ts_str, msg = line.split(" ", 1)
-                    except ValueError:
-                        ts = datetime.now(timezone.utc)
-                        msg = line
-                    else:
                         ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-
-                    level = detect_level(msg)
-
-                    cur.execute(
-                        """
-                        INSERT INTO container_logs
-                            (ts, server_id, container_id, container_name, image, level, stream, message)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                        """,
-                        (
-                            ts,
-                            settings.server_id,
-                            c.id,
+                    except ValueError:
+                        parse_failures += 1
+                        logger.warning(
+                            "failed to parse log timestamp; using current time for container=%s id=%s",
                             cname,
-                            image_tag,
-                            level,
-                            "stdout",
-                            msg,
-                        ),
-                    )
-                    rows_inserted += 1
+                            c.id[:12],
+                        )
+                        ts = datetime.now(timezone.utc)
 
-        conn.commit()
-        logger.debug("log job committed")
+                level = detect_level(msg)
+
+                log_rows.append(
+                    {
+                        "ts": ts,
+                        "server_id": settings.server_id,
+                        "container_id": c.id,
+                        "container_name": cname,
+                        "image": image_tag,
+                        "level": level,
+                        "stream": "stdout",
+                        "message": msg,
+                    }
+                )
+    rows_inserted = insert_container_logs(settings, log_rows)
     logger.debug("log job finished")
     return {
         "containers_scanned": len(containers),
         "rows_inserted": rows_inserted,
         "fetch_failures": fetch_failures,
+        "parse_failures": parse_failures,
     }

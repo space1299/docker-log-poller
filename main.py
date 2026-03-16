@@ -35,7 +35,12 @@ def main():
     while True:
         cycle_started_at = time.monotonic()
         cycle_errors = 0
-        log_metrics = {"containers_scanned": 0, "rows_inserted": 0, "fetch_failures": 0}
+        log_metrics = {
+            "containers_scanned": 0,
+            "rows_inserted": 0,
+            "fetch_failures": 0,
+            "parse_failures": 0,
+        }
         status_metrics = {
             "containers_scanned": 0,
             "rows_inserted": 0,
@@ -58,13 +63,14 @@ def main():
         logger.info(
             (
                 "poll cycle complete: "
-                "log_containers=%s log_rows=%s log_fetch_failures=%s "
+                "log_containers=%s log_rows=%s log_fetch_failures=%s log_parse_failures=%s "
                 "status_containers=%s status_rows=%s status_failures=%s "
                 "cycle_errors=%s duration_sec=%.3f"
             ),
             log_metrics["containers_scanned"],
             log_metrics["rows_inserted"],
             log_metrics["fetch_failures"],
+            log_metrics["parse_failures"],
             status_metrics["containers_scanned"],
             status_metrics["rows_inserted"],
             status_metrics["stats_failures"],

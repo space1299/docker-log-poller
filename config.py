@@ -18,6 +18,9 @@ class Settings:
     server_id: str
     target_names: Tuple[str, ...]
     log_level: str
+    db_connect_timeout_sec: int
+    db_retry_count: int
+    db_retry_backoff_sec: float
 
     @property
     def pg_dsn(self) -> str:
@@ -45,6 +48,9 @@ def load_settings() -> Settings:
         for value in os.getenv("TARGET_NAMES", "").split(",")
         if value.strip()
     )
+    db_connect_timeout_sec = _get_int("DB_CONNECT_TIMEOUT_SEC", 5, minimum=1)
+    db_retry_count = _get_int("DB_RETRY_COUNT", 3, minimum=1)
+    db_retry_backoff_sec = _get_float("DB_RETRY_BACKOFF_SEC", 1.0, minimum=0.1)
 
     return Settings(
         poll_interval_sec=poll_interval_sec,
@@ -56,6 +62,9 @@ def load_settings() -> Settings:
         server_id=server_id,
         target_names=target_names,
         log_level=log_level,
+        db_connect_timeout_sec=db_connect_timeout_sec,
+        db_retry_count=db_retry_count,
+        db_retry_backoff_sec=db_retry_backoff_sec,
     )
 
 
@@ -90,6 +99,25 @@ def _get_int(name: str, default: int, minimum: int = 0) -> int:
     except ValueError as exc:
         raise ConfigError(
             f"Environment variable {name} must be an integer, got: {raw_value!r}"
+        ) from exc
+
+    if value < minimum:
+        raise ConfigError(
+            f"Environment variable {name} must be greater than or equal to {minimum}"
+        )
+    return value
+
+
+def _get_float(name: str, default: float, minimum: float = 0.0) -> float:
+    raw_value = os.getenv(name)
+    if raw_value is None or not raw_value.strip():
+        return default
+
+    try:
+        value = float(raw_value)
+    except ValueError as exc:
+        raise ConfigError(
+            f"Environment variable {name} must be a number, got: {raw_value!r}"
         ) from exc
 
     if value < minimum:
