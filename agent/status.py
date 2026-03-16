@@ -1,20 +1,24 @@
 from typing import List, Dict, Any, Optional, Tuple
 import datetime as dt
+import logging
 
 from docker.client import DockerClient
 
 from config import Settings
 from util.db import insert_container_status
 
+logger = logging.getLogger("agent.status")
+
 
 def _collect_status(
     dcli: DockerClient,
     settings: Settings,
     server_id: str,
-) -> List[Dict[str, Any]]:
+) -> Tuple[List[Dict[str, Any]], int]:
     now = dt.datetime.now(dt.timezone.utc)
 
     containers = _list_target_containers(dcli, settings)
+    stats_failures = 0
 
     rows: List[Dict[str, Any]] = []
     for c in containers:
@@ -31,7 +35,13 @@ def _collect_status(
         try:
             stats = c.stats(stream=False)
         except Exception:
+            logger.warning(
+                "failed to fetch container stats; using zeroed metrics for container=%s id=%s",
+                c.name,
+                c.id[:12],
+            )
             cpu_usage, mem_usage, mem_bytes, rx, tx = 0.0, 0.0, 0, 0, 0
+            stats_failures += 1
         else:
             cpu_usage, mem_usage, mem_bytes, rx, tx = _calc_resource(stats)
 
@@ -53,7 +63,7 @@ def _collect_status(
             }
         )
 
-    return rows
+    return rows, stats_failures
 
 
 def _list_target_containers(dcli: DockerClient, settings: Settings):
@@ -65,9 +75,14 @@ def _list_target_containers(dcli: DockerClient, settings: Settings):
     return [c for c in containers if c.name in settings.target_names]
 
 
-def run_status_job(dcli: DockerClient, settings: Settings, server_id: str) -> None:
-    rows = _collect_status(dcli, settings, server_id)
+def run_status_job(dcli: DockerClient, settings: Settings, server_id: str) -> Dict[str, int]:
+    rows, stats_failures = _collect_status(dcli, settings, server_id)
     insert_container_status(settings, rows)
+    return {
+        "containers_scanned": len(rows),
+        "rows_inserted": len(rows),
+        "stats_failures": stats_failures,
+    }
 
 
 def _parse_docker_time(s: Optional[str]) -> Optional[dt.datetime]:

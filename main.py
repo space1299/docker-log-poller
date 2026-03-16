@@ -1,6 +1,5 @@
 import logging
 import os
-import sys
 import time
 
 import docker
@@ -34,17 +33,56 @@ def main():
     logger.info("Docker client ready")
 
     while True:
+        cycle_started_at = time.monotonic()
+        cycle_errors = 0
+        log_metrics = {"containers_scanned": 0, "rows_inserted": 0, "fetch_failures": 0}
+        status_metrics = {
+            "containers_scanned": 0,
+            "rows_inserted": 0,
+            "stats_failures": 0,
+        }
+
         try:
-            run_log_job(dcli, settings)
+            log_metrics = run_log_job(dcli, settings)
         except Exception:
+            cycle_errors += 1
             logger.exception("error in run_log_job")
 
         try:
-            run_status_job(dcli, settings, settings.server_id)
+            status_metrics = run_status_job(dcli, settings, settings.server_id)
         except Exception:
+            cycle_errors += 1
             logger.exception("error in run_status_job")
 
-        time.sleep(settings.poll_interval_sec)
+        cycle_duration_sec = time.monotonic() - cycle_started_at
+        logger.info(
+            (
+                "poll cycle complete: "
+                "log_containers=%s log_rows=%s log_fetch_failures=%s "
+                "status_containers=%s status_rows=%s status_failures=%s "
+                "cycle_errors=%s duration_sec=%.3f"
+            ),
+            log_metrics["containers_scanned"],
+            log_metrics["rows_inserted"],
+            log_metrics["fetch_failures"],
+            status_metrics["containers_scanned"],
+            status_metrics["rows_inserted"],
+            status_metrics["stats_failures"],
+            cycle_errors,
+            cycle_duration_sec,
+        )
+
+        if cycle_duration_sec > settings.poll_interval_sec:
+            logger.warning(
+                "poll cycle exceeded configured interval: duration_sec=%.3f interval_sec=%s",
+                cycle_duration_sec,
+                settings.poll_interval_sec,
+            )
+            sleep_sec = 0
+        else:
+            sleep_sec = settings.poll_interval_sec - cycle_duration_sec
+
+        time.sleep(sleep_sec)
 
     return 0
 

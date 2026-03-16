@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Optional, Dict
 import logging
 import re
 
@@ -54,8 +54,10 @@ def _list_target_containers(dcli: DockerClient, settings: Settings):
     return filtered
 
 
-def run_log_job(dcli: DockerClient, settings: Settings) -> None:
+def run_log_job(dcli: DockerClient, settings: Settings) -> Dict[str, int]:
     logger.debug("log job started")
+    rows_inserted = 0
+    fetch_failures = 0
 
     with get_conn(settings) as conn:
         last_ts = _load_last_ts(conn)
@@ -83,6 +85,7 @@ def run_log_job(dcli: DockerClient, settings: Settings) -> None:
                     )
                 except Exception:
                     logger.exception("failed to fetch logs from container=%s", cname)
+                    fetch_failures += 1
                     continue
 
                 lines = raw.decode("utf-8", errors="replace").splitlines()
@@ -119,7 +122,13 @@ def run_log_job(dcli: DockerClient, settings: Settings) -> None:
                             msg,
                         ),
                     )
+                    rows_inserted += 1
 
         conn.commit()
         logger.debug("log job committed")
     logger.debug("log job finished")
+    return {
+        "containers_scanned": len(containers),
+        "rows_inserted": rows_inserted,
+        "fetch_failures": fetch_failures,
+    }
