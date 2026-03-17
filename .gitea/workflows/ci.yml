@@ -10,7 +10,7 @@ jobs:
 
     env:
       REGISTRY_URL: ${{ secrets.REGISTRY_URL }}
-      IMAGE_NAME: ${{ secrets.IMAGE_NAME }}
+      IMAGE_NAME: docker-log-poller
 
     steps:
       - name: Prepare tools

@@ -1,216 +1,145 @@
-# LogScraper
+# docker-log-poller
 
-LogScraper는 로컬 Docker 데몬을 주기적으로 조회해 컨테이너 로그와 상태 스냅샷을 수집하고, 이를 PostgreSQL에 저장하는 경량 Python 에이전트입니다. 프로젝트 구조는 의도적으로 단순합니다. 단일 프로세스, 고정 폴링 루프, Docker SDK 접근, 직접적인 데이터베이스 저장만 사용합니다.
+## Project Overview
 
-## 개요
+`docker-log-poller` is the collection service in the Log Observability Platform. It runs on a Docker host, polls the local Docker Engine for container logs and runtime metrics, and writes those records to PostgreSQL for downstream querying.
 
-이 에이전트는 소규모에서 중간 규모의 Docker 환경에서 호스트 단위 가시성을 확보하기 위해 설계되었습니다.
+This repository is intentionally focused on the producer side of the platform: collect, normalize, and persist data with minimal operational overhead.
 
-- 컨테이너로 실행됩니다
-- `/var/run/docker.sock`을 통해 Docker에 연결합니다
-- 설정 가능한 주기로 컨테이너를 폴링합니다
-- 로그 이벤트를 `container_logs`에 기록합니다
-- 상태/리소스 스냅샷을 `container_status`에 기록합니다
+## Role in Platform
 
-## 아키텍처
-
-런타임 흐름:
-
-1. `main.py`가 환경 설정을 불러오고 검증합니다.
-2. 에이전트가 Docker 클라이언트를 생성하며, 데몬이 일시적으로 사용할 수 없으면 계속 재시도합니다.
-3. `agent/log.py`가 대상 컨테이너를 찾고, 컨테이너별 타임스탬프 커서를 사용해 로그를 읽은 뒤 PostgreSQL에 저장합니다.
-4. `agent/status.py`가 컨테이너 메타데이터와 리소스 통계를 읽고, 상태 스냅샷 배치를 PostgreSQL에 저장합니다.
-5. 메인 루프는 사이클 메트릭을 기록하고 다음 폴링 시점까지 대기합니다.
-
-핵심 모듈:
-
-- `main.py`: 프로세스 시작, 폴링 루프, Docker 클라이언트 생명주기 관리
-- `config.py`: 명시적인 환경 변수 로딩 및 검증
-- `agent/log.py`: 로그 탐색, 파싱, 체크포인트 기반 수집
-- `agent/status.py`: 상태/리소스 수집
-- `util/db.py`: PostgreSQL 연결 관리, 재시도, 배치 삽입
-
-## 아키텍처 다이어그램
+Platform flow:
 
 ```text
-+--------------------+      docker.sock       +------------------+
-|  LogScraper Agent  | <--------------------> | Docker Daemon    |
-|  (single process)  |                        | local containers |
-+---------+----------+                        +------------------+
-          |
-          | batched inserts
-          v
-+--------------------+
-| PostgreSQL         |
-| container_logs     |
-| container_status   |
-+--------------------+
+Docker Host -> docker-log-poller -> PostgreSQL -> log-observability-api -> Browser / API Client
 ```
 
-## Docker 소켓 요구사항
+- This repo owns Docker polling, log parsing, status snapshots, and database writes.
+- The companion API repo owns read/query endpoints, CSV export, and the web dashboard.
+- Both repos stay independent, but they share table names, terminology, and documentation structure.
 
-에이전트는 마운트된 소켓을 통해 Docker Engine API에 접근할 수 있어야 합니다.
+## Key Features
 
-```yaml
-volumes:
-  - /var/run/docker.sock:/var/run/docker.sock:ro
+- Polls Docker logs and container status on a configurable interval
+- Stores log events in `container_logs`
+- Stores status and resource metrics in `container_status`
+- Supports per-container filtering with `TARGET_NAMES`
+- Retries transient PostgreSQL failures and keeps running if Docker becomes temporarily unavailable
+- Emits poll-cycle summary logs for operational visibility
+
+## Architecture
+
+```text
++---------------------------+      /var/run/docker.sock      +------------------+
+| docker-log-poller         | <----------------------------> | Docker Engine    |
+| Python polling collector  |                                | local containers |
++-------------+-------------+                                +------------------+
+              |
+              | batched inserts
+              v
++---------------------------+
+| PostgreSQL                |
+| - container_logs          |
+| - container_status        |
++---------------------------+
 ```
 
-이 설정은 호스트의 컨테이너에 대한 높은 수준의 가시성을 제공합니다. 소켓 마운트는 권한이 높은 접근으로 간주하고, 신뢰할 수 있는 호스트에서만 배포해야 합니다.
+Data ownership in this repo:
 
-## 데이터베이스 스키마 요구사항
+- Read logs from `stdout` and `stderr` for target containers
+- Derive a simple log level from each message prefix
+- Collect CPU, memory, uptime, and network usage snapshots
+- Insert normalized rows into the shared platform database
 
-이 저장소는 시작 전에 두 개의 PostgreSQL 테이블이 이미 존재한다고 가정합니다.
+## Directory Structure
 
-### `container_logs`
-
-필수 컬럼:
-
-- `ts`
-- `server_id`
-- `container_id`
-- `container_name`
-- `image`
-- `level`
-- `stream`
-- `message`
-
-예시 스키마:
-
-```sql
-CREATE TABLE IF NOT EXISTS container_logs (
-    ts timestamptz NOT NULL,
-    server_id text NOT NULL,
-    container_id text NOT NULL,
-    container_name text NOT NULL,
-    image text,
-    level text NOT NULL,
-    stream text NOT NULL,
-    message text NOT NULL
-);
+```text
+docker-log-poller/
+|-- agent/
+|   |-- log.py              # Log polling and normalization
+|   `-- status.py           # Container status and metric collection
+|-- util/
+|   `-- db.py               # PostgreSQL connection and batch inserts
+|-- config.py               # Environment validation and settings model
+|-- main.py                 # Poll loop entrypoint
+|-- Dockerfile              # Runtime image definition
+|-- docker-compose.yml      # Run a prebuilt image
+|-- docker-compose.example.yml
+|                           # Build and run locally with Docker Compose
+|-- .env.example            # Public environment template
+`-- requirements.txt        # Python dependencies
 ```
 
-### `container_status`
+## Environment Variables
 
-필수 컬럼:
+Copy `.env.example` to `.env` and fill in the values for the target host.
 
-- `ts`
-- `server_id`
-- `container_name`
-- `container_id`
-- `image`
-- `created_at`
-- `uptime_sec`
-- `status`
-- `cpu_usage`
-- `mem_usage`
-- `mem_usage_bytes`
-- `net_rx_bytes`
-- `net_tx_bytes`
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `PGHOST` | Yes | - | PostgreSQL host |
+| `PGPORT` | Yes | - | PostgreSQL port |
+| `PGUSER` | Yes | - | PostgreSQL user |
+| `PGPASSWORD` | Yes | - | PostgreSQL password |
+| `PGDATABASE` | Yes | - | PostgreSQL database name |
+| `SERVER_ID` | Yes | - | Stable identifier for the monitored Docker host |
+| `POLL_INTERVAL_SEC` | No | `30` | Poll interval in seconds |
+| `TARGET_NAMES` | No | empty | Comma-separated container names to include; empty means all containers |
+| `LOG_LEVEL` | No | `INFO` | Python log level for the poller process |
+| `DB_CONNECT_TIMEOUT_SEC` | No | `5` | PostgreSQL connect timeout in seconds |
+| `DB_RETRY_COUNT` | No | `3` | Retry attempts for failed database writes |
+| `DB_RETRY_BACKOFF_SEC` | No | `1.0` | Linear backoff base for DB retries |
+| `IMAGE_REPOSITORY` | No | `docker-log-poller` | Image name used by `docker-compose.yml` |
+| `IMAGE_TAG` | No | `latest` | Image tag used by `docker-compose.yml` |
 
-예시 스키마:
+## Local Development
 
-```sql
-CREATE TABLE IF NOT EXISTS container_status (
-    ts timestamptz NOT NULL,
-    server_id text NOT NULL,
-    container_name text NOT NULL,
-    container_id text NOT NULL,
-    image text,
-    created_at timestamptz,
-    uptime_sec integer,
-    status text NOT NULL,
-    cpu_usage double precision NOT NULL,
-    mem_usage double precision NOT NULL,
-    mem_usage_bytes bigint NOT NULL,
-    net_rx_bytes bigint NOT NULL,
-    net_tx_bytes bigint NOT NULL
-);
-```
+1. Create and activate a virtual environment.
+2. Install dependencies with `pip install -r requirements.txt`.
+3. Copy `.env.example` to `.env` and provide PostgreSQL connection values.
+4. Ensure the shared platform tables already exist in PostgreSQL.
+5. Run `python main.py`.
 
-## 환경 변수
-
-필수:
-
-- `PGHOST`: PostgreSQL 호스트
-- `PGPORT`: PostgreSQL 포트
-- `PGUSER`: PostgreSQL 사용자
-- `PGPASSWORD`: PostgreSQL 비밀번호
-- `PGDATABASE`: PostgreSQL 데이터베이스 이름
-- `SERVER_ID`: 모니터링 대상 호스트의 논리 식별자
-
-선택:
-
-- `POLL_INTERVAL_SEC`: 폴링 주기(초), 기본값 `30`
-- `TARGET_NAMES`: 포함할 컨테이너 이름 목록(쉼표 구분), 비워두면 모든 컨테이너 대상
-- `LOG_LEVEL`: Python 로그 레벨, 기본값 `INFO`
-- `DB_CONNECT_TIMEOUT_SEC`: PostgreSQL 연결 타임아웃, 기본값 `5`
-- `DB_RETRY_COUNT`: DB 쓰기 재시도 횟수, 기본값 `3`
-- `DB_RETRY_BACKOFF_SEC`: 선형 백오프 기준 초 단위 값, 기본값 `1.0`
-
-안전한 예시는 [.env.example](/C:/Project/LogScraper/.env.example)를 참고하세요.
-
-## 로컬 실행
-
-먼저 의존성을 설치합니다.
+Example:
 
 ```bash
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
-```
-
-환경 변수를 설정한 뒤 에이전트를 실행합니다.
-
-```bash
+copy .env.example .env
 python main.py
 ```
 
-## Docker 실행
+## Docker / Deployment
 
-이미지를 빌드합니다.
-
-```bash
-docker build -t logscraper:latest .
-```
-
-`.env.example`을 기반으로 `.env` 파일을 만든 뒤 실행합니다.
+For local image builds:
 
 ```bash
 docker compose -f docker-compose.example.yml up --build
 ```
 
-이 저장소에는 `.env`를 읽어 설정을 불러오는 정리된 [docker-compose.yml](/C:/Project/LogScraper/docker-compose.yml)도 포함되어 있습니다.
+For a prebuilt image:
 
-## 예시 설정
-
-`.env` 값 예시:
-
-```dotenv
-PGHOST=postgres
-PGPORT=5432
-PGUSER=logscraper
-PGPASSWORD=change-me
-PGDATABASE=logscraper
-SERVER_ID=example-host
-POLL_INTERVAL_SEC=30
-TARGET_NAMES=nginx,redis
-LOG_LEVEL=INFO
-DB_CONNECT_TIMEOUT_SEC=5
-DB_RETRY_COUNT=3
-DB_RETRY_BACKOFF_SEC=1.0
+```bash
+docker compose up -d
 ```
 
-## 동작 방식
+Deployment notes:
 
-- 에이전트는 기존 `container_logs` 행을 기준으로 컨테이너별 타임스탬프 커서를 사용합니다.
-- 기존 수집 이력이 없는 새 컨테이너는 현재 시점부터 수집을 시작합니다.
-- 로그 쓰기는 배치 단위로 처리되며, 일시적인 PostgreSQL 장애 시 재시도합니다.
-- 로그 배치 삽입이 실패하면 행 단위 삽입으로 전환하고, 끝까지 실패하는 행만 건너뜁니다.
-- Docker 데몬 장애가 발생해도 프로세스가 영구 종료되지 않으며, 이후 사이클에서 클라이언트 생성을 다시 시도합니다.
-- 각 폴링 사이클마다 컨테이너 수, 삽입된 행 수, 실패 수, 전체 소요 시간을 로그로 남깁니다.
+- The container must mount `/var/run/docker.sock` as read-only.
+- `docker-compose.example.yml` is the safest starting point for local validation.
+- `docker-compose.yml` assumes the image already exists in your registry or local cache.
 
-## 제한 사항
+## Related Repository
 
-- 체크포인트는 이벤트 ID가 아니라 타임스탬프 기반이므로, 엄격한 멱등성이 필요하다면 정확한 중복 제거는 여전히 DB 측 전략에 의존합니다.
-- 현재 에이전트는 수집한 모든 로그 라인을 `stream="stdout"`으로 저장합니다.
-- PostgreSQL 테이블에 대한 내장 보관 정책은 없습니다.
-- 매우 큰 로그 폭주가 발생하면 컨테이너별 폴링 중 메모리에 버퍼링됩니다.
+Companion repo: `log-observability-api`
+
+- `docker-log-poller` writes the operational data set.
+- `log-observability-api` reads the same tables and serves query/dashboard traffic.
+- Each repo is usable on its own, but they are designed to read as one platform when documented together.
+
+## Future Improvements / Notes
+
+- Logging: each poll cycle logs container counts, inserted rows, parse failures, status failures, and cycle duration.
+- Commit convention: use Conventional Commits such as `feat(poller): ...`, `fix(poller): ...`, and `docs(readme): ...`.
+- Public repo readiness: keep `.env` untracked, use `.env.example` for documentation, and publish with the MIT license in this repo.
+- Schema note: this service assumes `container_logs` and `container_status` already exist; it does not manage migrations.

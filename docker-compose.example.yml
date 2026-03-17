@@ -1,9 +1,10 @@
 services:
-  logscraper:
+  docker-log-poller:
     build:
       context: .
-    image: logscraper:latest
-    container_name: logscraper
+    image: ${IMAGE_REPOSITORY:-docker-log-poller}:${IMAGE_TAG:-latest}
+    container_name: docker-log-poller
+    restart: unless-stopped
     env_file:
       - .env
     volumes:

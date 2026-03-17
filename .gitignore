@@ -1,18 +1,40 @@
-.idea/
-.venv/
 __pycache__/
+**/__pycache__/
 *.py[cod]
-*.pyo
-*.pyd
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE and local tooling
+.idea/
+.vscode/
+.claude/
+
+# Test / coverage artifacts
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 .coverage
 coverage.xml
-dist/
+htmlcov/
+
+# Build artifacts
 build/
+dist/
 *.egg-info/
+
+# Secrets and local configuration
 .env
 .env.local
+
+# OS files
 .DS_Store
 Thumbs.db
+
+# Internal working notes
+GUIDE.md
+PLAN.md
+REVIEW.md
