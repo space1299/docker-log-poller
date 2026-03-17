@@ -131,7 +131,7 @@ Deployment notes:
 
 ## Related Repository
 
-Companion repo: `log-observability-api`
+Companion repo: [log-observability-api](https://github.com/space1299/log-observability-api)
 
 - `docker-log-poller` writes the operational data set.
 - `log-observability-api` reads the same tables and serves query/dashboard traffic.
